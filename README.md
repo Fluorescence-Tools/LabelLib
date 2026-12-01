@@ -90,6 +90,24 @@ The python bindings can be installed via conda using the following command:
 conda install -c tpeulen labellib
 ```
 
+### In the browser (Pyodide)
+
+LabelLib is also built for WebAssembly, for Python in the browser with
+[Pyodide](https://pyodide.org) 0.28 (Python 3.13). Each release carries the wheel
+on its GitHub release page; install it in the page with micropip:
+```python
+import micropip
+await micropip.install(
+    "https://github.com/Fluorescence-Tools/LabelLib/releases/download/<tag>/"
+    "labellib-1!1.0.1-cp313-cp313-pyodide_2025_0_wasm32.whl")
+import LabelLib
+```
+PyPI has the same binary under the standard WebAssembly platform name
+(`pyemscripten_2025_0_wasm32`, PEP 783), the only one PyPI accepts; Pyodide 0.28's
+micropip does not install that name yet, hence the release-page file. To build it: `tools/pyodide/build_wheel.sh`
+(installs its toolchain under `~/opt` on first use); to test it in Node against
+a native build: `tools/pyodide/smoke_test.mjs`.
+
 ## Usage
 
 ### Pymol
