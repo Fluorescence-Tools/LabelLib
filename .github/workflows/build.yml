@@ -36,7 +36,12 @@ jobs:
         uses: pypa/cibuildwheel@v2.21
         env:
           CIBW_BUILD: cp310-manylinux_x86_64 cp311-manylinux_x86_64 cp312-manylinux_x86_64
-          CIBW_BEFORE_ALL_LINUX: yum install -y eigen3-devel
+          # manylinux2014 (GCC 10) can no longer build: new numpy (a build
+          # requirement) ships no manylinux2014 wheels and needs GCC >= 10.3 to
+          # compile; Eigen 3.4.0 as on macOS and Windows
+          CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
+          CIBW_ENVIRONMENT_LINUX: CMAKE_INCLUDE_PATH=/tmp/eigen3
+          CIBW_BEFORE_ALL_LINUX: python -c "import pathlib, shutil, tarfile, tempfile, urllib.request; url='https://gitlab.com/libeigen/eigen/-/archive/3.4.0/eigen-3.4.0.tar.gz'; tmp=tempfile.mkdtemp(); archive=pathlib.Path(tmp)/'eigen.tar.gz'; archive.write_bytes(urllib.request.urlopen(url).read()); src_root=pathlib.Path(tmp)/'src'; src_root.mkdir(); tarfile.open(archive).extractall(src_root); src=next(src_root.glob('eigen-*')); dst=pathlib.Path('/tmp/eigen3'); shutil.rmtree(dst, ignore_errors=True); shutil.copytree(src, dst)"
         with:
           platform: linux
           python-version: ${{ env.MAIN_TEST_PYTHON }}
@@ -126,26 +131,29 @@ jobs:
           mkdir -p recipe
           curl -sL https://raw.githubusercontent.com/conda-forge/conda-forge-pinning-feedstock/main/recipe/conda_build_config.yaml -o recipe/conda_build_config.yaml
 
+      # conda-build is installed into the active environment; recent conda looks
+      # for the `conda build` subcommand only in base, so its own executable is
+      # called
       - name: Build conda package (Linux)
         if: matrix.platform == 'linux'
         shell: bash -l {0}
         run: |
           conda install -y conda-build
-          conda build recipe/ --output-folder dist/conda 2>&1 | tee conda_build.log || (cat conda_build.log && exit 1)
+          conda-build recipe/ --output-folder dist/conda 2>&1 | tee conda_build.log || (cat conda_build.log && exit 1)
 
       - name: Build conda package (macOS)
         if: matrix.platform == 'macos'
         shell: bash -l {0}
         run: |
           conda install -y conda-build
-          conda build recipe/ --output-folder dist/conda 2>&1 | tee conda_build.log || (cat conda_build.log && exit 1)
+          conda-build recipe/ --output-folder dist/conda 2>&1 | tee conda_build.log || (cat conda_build.log && exit 1)
 
       - name: Build conda package (Windows)
         if: matrix.platform == 'windows'
         shell: bash -l {0}
         run: |
           conda install -y conda-build
-          conda build recipe/ --output-folder dist/conda 2>&1 | tee conda_build.log || (type conda_build.log && exit 1)
+          conda-build recipe/ --output-folder dist/conda 2>&1 | tee conda_build.log || (type conda_build.log && exit 1)
 
       - name: Upload conda package
         uses: actions/upload-artifact@v4
