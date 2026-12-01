@@ -108,7 +108,11 @@ public:
 
 	void excludeConcentricSpheres(const Eigen::Matrix4Xf &xyzR,
 				      const Eigen::VectorXf extraClashes,
-				      const float maxRho);
+				      const float maxRho,
+				      const float coreClash = -1.0f,
+				      const Eigen::Vector3f &freed =
+					      Eigen::Vector3f::Zero(),
+				      const float freedRadius = 0.0f);
 
 	void addDensity(const Matrix5Xf &xyzRQ);
 
@@ -129,6 +133,24 @@ private:
 	/// corresponding offsets. The list is sorted by distance (small
 	/// to large).
 	std::vector<edge_t> neighbours;
+	/// The same offsets as linear grid indices, and the largest
+	/// per-axis offset in the list (for the inside-the-grid test).
+	std::vector<int> neighbourIdx;
+	int neighbourReach = 0;
+
+	/// True when every offset of `neighbours` from ijk0 stays inside the
+	/// grid: the cells can then be addressed by neighbourIdx without
+	/// gridRef's bounds checks (which send outside writes to devNull).
+	bool insideGrid(const Eigen::Array4i &ijk0) const
+	{
+		for (int a = 0; a < 3; ++a) {
+			if (ijk0[a] - neighbourReach < 0
+			    || ijk0[a] + neighbourReach >= int(shape[a])) {
+				return false;
+			}
+		}
+		return true;
+	}
 
 	// The shorter this list is, the faster Dijstra algorithm will run
 	// at the cost of lower path length precision.
@@ -241,12 +263,29 @@ void Grid3DExt::setMaxNeighbourDistance(const float maxR)
 		}
 	}
 	neighbours = neighbourEdges(maxR);
+	neighbourIdx.resize(neighbours.size());
+	neighbourReach = 0;
+	for (size_t k = 0; k < neighbours.size(); ++k) {
+		const Eigen::Array4i &d = neighbours[k].ijk;
+		neighbourIdx[k] = index1D(d[0], d[1], d[2]);
+		for (int a = 0; a < 3; ++a) {
+			neighbourReach = std::max(neighbourReach, std::abs(d[a]));
+		}
+	}
 }
 
 void Grid3DExt::excludeConcentricSpheres(const Eigen::Matrix4Xf &xyzR,
 					 const Eigen::VectorXf extraClashes,
-					 const float maxRho)
+					 const float maxRho,
+					 const float coreClash,
+					 const Eigen::Vector3f &freed,
+					 const float freedRadius)
 {
+	// coreClash >= 0: the cells within an atom's radius + coreClash are
+	// obstacles already (fillSpheres with the linker radius) and stay so
+	// under min(), so only the shell outside them is visited -- unless the
+	// core reaches the sphere freedRadius around `freed` (sourceClearRadius),
+	// whose cells were opened again.
 	using Eigen::Array4i;
 	using Eigen::Vector4f;
 	using Eigen::VectorXf;
@@ -278,16 +317,47 @@ void Grid3DExt::excludeConcentricSpheres(const Eigen::Matrix4Xf &xyzR,
 		Array4i ijk0 = getIjk(at);
 		effR = sortedR.array() + rAt;
 		int iNei = 0;
+		if (coreClash >= 0.0f) {
+			const float core = rAt + coreClash;
+			const float reach = core + freedRadius
+					    + 2.0f * discStep;
+			if (freedRadius <= 0.0f
+			    || (at.head<3>() - freed).squaredNorm()
+				       > reach * reach) {
+				iNei = static_cast<int>(
+					std::upper_bound(
+						neighbours.begin(),
+						neighbours.end(), core,
+						[](const float r,
+						   const edge_t &e) {
+							return r < e.r;
+						})
+					- neighbours.begin());
+			}
+		}
+		const bool inside = insideGrid(ijk0);
+		float *g = inside ? grid.data()
+					    + index1D(ijk0[0], ijk0[1], ijk0[2])
+				  : nullptr;
+		const int nNei = static_cast<int>(neighbours.size());
 		for (int iClash = 0; iClash < numClashes; ++iClash) {
 			const float &curR = effR[iClash];
+			const float rho = rhos[iClash];
 			// the index is checked before neighbours[iNei] is read
 			// (it was read one past the end for the largest radius)
-			for (; iNei < static_cast<int>(neighbours.size())
-			       && neighbours[iNei].r <= curR;
+			if (inside) {
+				for (; iNei < nNei && neighbours[iNei].r <= curR;
+				     ++iNei) {
+					float &ref = g[neighbourIdx[iNei]];
+					ref = min(ref, rho);
+				}
+				continue;
+			}
+			for (; iNei < nNei && neighbours[iNei].r <= curR;
 			     ++iNei) {
 				Array4i ijk = ijk0 + neighbours[iNei].ijk;
 				float &ref = gridRef(ijk);
-				ref = min(ref, rhos[iClash]);
+				ref = min(ref, rho);
 			}
 		}
 	}
@@ -344,6 +414,16 @@ inline void Grid3DExt::fillSphere(const Eigen::Vector4f &xyzR, const float val)
 {
 	using Eigen::Array4i;
 	const Array4i ijk0 = getIjk(xyzR);
+	if (insideGrid(ijk0)) {
+		float *g = grid.data() + index1D(ijk0[0], ijk0[1], ijk0[2]);
+		for (size_t k = 0; k < neighbours.size(); ++k) {
+			if (neighbours[k].r > xyzR[3]) {
+				break;
+			}
+			g[neighbourIdx[k]] = val;
+		}
+		return;
+	}
 	for (const auto &e : neighbours) {
 		if (e.r > xyzR[3]) {
 			break;
@@ -440,14 +520,19 @@ void Grid3DExt::setPathLengths(const Eigen::Vector3f &source,
 				continue;
 			edge1D_t t;
 			for (const edge1D_t &e : edges) {
+				// edges are sorted by length: once one leads
+				// past maxLength all the following do too.
+				// Paths longer than maxLength are not
+				// followed; those cells keep their value.
+				if (qt.r + e.r > maxLength) {
+					break;
+				}
 				t.idx = qt.idx + e.idx;
 				const float &val = grid[t.idx];
 				if (val < 0.0f) {
 					continue;
 				}
 				t.r = qt.r + e.r;
-				// paths longer than maxLength are not followed:
-				// those cells keep their initial value
 				if (t.r < val && t.r <= maxLength) {
 					grid[t.idx] = t.r;
 					const long tb = std::max(
@@ -525,7 +610,9 @@ Grid3DExt dyeDensityExt(const Eigen::Matrix4Xf &atomsXyzr,
 					 sourceClearRadius, linkerLength);
 	grid.setAboveThreshold(linkerLength, -4.0f);
 	grid.setAboveThreshold(0.0f, 1.0f);
-	grid.excludeConcentricSpheres(atomsXyzr, dyeRadii, 1.0f);
+	grid.excludeConcentricSpheres(atomsXyzr, dyeRadii, 1.0f,
+				      linkerDiameter * 0.5f, sourceXyz,
+				      sourceClearRadius);
 	return grid;
 }
 
