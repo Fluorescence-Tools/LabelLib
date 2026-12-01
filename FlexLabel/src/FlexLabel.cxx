@@ -91,7 +91,18 @@ public:
 	void fillOutsideSphere(const Eigen::Vector4f &xyzR,
 			       const float gridRef);
 
-	void setPathLengths(const Eigen::Vector3f &source);
+	void setPathLengths(const Eigen::Vector3f &source,
+			    const float maxLength =
+				    std::numeric_limits<float>::infinity());
+
+	/// Mark the cells within radius of xyz as free (the value of an
+	/// empty cell before the path search).
+	void freeSphere(const Eigen::Vector3f &xyz, const float radius)
+	{
+		setMaxNeighbourDistance(radius);
+		fillSphere(Vec4f(xyz, radius),
+			   std::numeric_limits<float>::max());
+	}
 
 	void setAboveThreshold(const float threshold, const float rho);
 
@@ -269,10 +280,11 @@ void Grid3DExt::excludeConcentricSpheres(const Eigen::Matrix4Xf &xyzR,
 		int iNei = 0;
 		for (int iClash = 0; iClash < numClashes; ++iClash) {
 			const float &curR = effR[iClash];
-			for (; neighbours[iNei].r <= curR; ++iNei) {
-				if (iNei >= neighbours.size()) {
-					break;
-				}
+			// the index is checked before neighbours[iNei] is read
+			// (it was read one past the end for the largest radius)
+			for (; iNei < static_cast<int>(neighbours.size())
+			       && neighbours[iNei].r <= curR;
+			     ++iNei) {
 				Array4i ijk = ijk0 + neighbours[iNei].ijk;
 				float &ref = gridRef(ijk);
 				ref = min(ref, rhos[iClash]);
@@ -309,8 +321,9 @@ void Grid3DExt::addDensity(const Matrix5Xf &xyzRQ)
 
 		const Array4i ijkAt = getIjk(xyz);
 		int iNei = 0;
-		for (; neighbours[iNei].r <= curR; ++iNei) {
-			assert(iNei < neighbours.size());
+		for (; iNei < static_cast<int>(neighbours.size())
+		       && neighbours[iNei].r <= curR;
+		     ++iNei) {
 			Array4i ijk = ijkAt + neighbours[iNei].ijk;
 			float &ref = gridRef(ijk);
 			if (ref > 0) {
@@ -389,7 +402,8 @@ void Grid3DExt::fillOutsideSphere(const Eigen::Vector4f &xyzR,
 	}
 }
 
-void Grid3DExt::setPathLengths(const Eigen::Vector3f &source)
+void Grid3DExt::setPathLengths(const Eigen::Vector3f &source,
+			       const float maxLength)
 {
 	// perform dijkstra algorithm
 	// the grid must be padded, i.e. N outermost layers of edges must be set
@@ -403,29 +417,47 @@ void Grid3DExt::setPathLengths(const Eigen::Vector3f &source)
 	const int i0 = index1D(ijk0[0], ijk0[1], ijk0[2]);
 	grid[i0] = 0.0f;
 
-	// it is possible to improve performance by 10-20%
-	// using more efficient heap/queue implementation like radix heap
-	std::priority_queue<edge1D_t, vector<edge1D_t>, std::greater<edge1D_t>>
-		que;
-	que.push({0.0f, i0});
-	while (!que.empty()) {
-		const edge1D_t qt = que.top();
-		que.pop();
-		if (qt.r > grid[qt.idx])
-			continue;
-		edge1D_t t;
-		for (const edge1D_t &e : edges) {
-			t.idx = qt.idx + e.idx;
-			const float &val = grid[t.idx];
-			if (val < 0.0f) {
+	// Dinitz's variant of Dijkstra: every edge is at least one grid step
+	// long, so with buckets one step wide no cell in the current bucket can
+	// shorten another one in it, and buckets replace the binary heap
+	// (exact; was a std::priority_queue).
+	const float width = discStep;
+	float maxEdge = 0.0f;
+	for (const edge1D_t &e : edges) {
+		maxEdge = std::max(maxEdge, e.r);
+	}
+	const int nBuckets = static_cast<int>(std::ceil(maxEdge / width)) + 2;
+	vector<vector<edge1D_t>> buckets(nBuckets);
+	buckets[0].push_back({0.0f, i0});
+	size_t pending = 1;
+	for (long b = 0; pending > 0; ++b) {
+		vector<edge1D_t> &bucket = buckets[b % nBuckets];
+		// cells added to this bucket while it is processed belong to it
+		for (size_t k = 0; k < bucket.size(); ++k) {
+			const edge1D_t qt = bucket[k];
+			--pending;
+			if (qt.r > grid[qt.idx])
 				continue;
-			}
-			t.r = qt.r + e.r;
-			if (t.r < val) {
-				grid[t.idx] = t.r;
-				que.push(t);
+			edge1D_t t;
+			for (const edge1D_t &e : edges) {
+				t.idx = qt.idx + e.idx;
+				const float &val = grid[t.idx];
+				if (val < 0.0f) {
+					continue;
+				}
+				t.r = qt.r + e.r;
+				// paths longer than maxLength are not followed:
+				// those cells keep their initial value
+				if (t.r < val && t.r <= maxLength) {
+					grid[t.idx] = t.r;
+					const long tb = std::max(
+						b, static_cast<long>(t.r / width));
+					buckets[tb % nBuckets].push_back(t);
+					++pending;
+				}
 			}
 		}
+		bucket.clear();
 	}
 }
 
@@ -436,25 +468,34 @@ void Grid3DExt::setAboveThreshold(const float threshold, const float rho)
 	}
 }
 
-Grid3DExt minLinkerLength(const Eigen::Matrix4Xf &atomsXyzr,
+Grid3DExt minLinkerLengthExt(const Eigen::Matrix4Xf &atomsXyzr,
 			  const Eigen::Vector3f &sourceXyz,
 			  const float linkerLength, const float linkerDiameter,
-			  const float discStep)
+			  const float discStep, const float sourceClearRadius,
+			  const float maxPathLength =
+				  std::numeric_limits<float>::infinity())
 {
 	Grid3DExt grid =
 		Grid3DExt::fromSource(sourceXyz, discStep, linkerLength, 0.0f);
 	grid.fillSpheres(atomsXyzr, linkerDiameter * 0.5f, -1.0f);
-	grid.setPathLengths(sourceXyz);
+	if (sourceClearRadius > 0.0f) {
+		// Olga's ignoreSphere: obstacles next to the source do not
+		// block the start of the linker
+		grid.freeSphere(sourceXyz, sourceClearRadius);
+	}
+	grid.setPathLengths(sourceXyz, maxPathLength);
 	return grid;
 }
 
 Grid3D minLinkerLength(const Eigen::Matrix4Xf &atomsXyzr,
 		       const Eigen::Vector3f &sourceXyz,
 		       const float linkerLength, const float linkerDiameter,
-		       const float dyeRadius, const float discStep)
+		       const float dyeRadius, const float discStep,
+		       const float sourceClearRadius)
 {
-	Grid3DExt grid = minLinkerLength(atomsXyzr, sourceXyz, linkerLength,
-					 linkerDiameter, discStep);
+	Grid3DExt grid = minLinkerLengthExt(atomsXyzr, sourceXyz, linkerLength,
+					 linkerDiameter, discStep,
+					 sourceClearRadius);
 	grid.fillSpheres(atomsXyzr, dyeRadius, -3.0f);
 	return grid;
 }
@@ -463,19 +504,25 @@ Grid3D minLinkerLength_arr(const Eigen::Matrix4Xf &atomsXyzr,
 			   const Eigen::Vector3f &sourceXyz,
 			   const float linkerLength,
 			   const float linkerDiameter,
-			   const float dyeRadius, const float discStep)
+			   const float dyeRadius, const float discStep,
+			   const float sourceClearRadius)
 {
 	return minLinkerLength(atomsXyzr, sourceXyz, linkerLength,
-			       linkerDiameter, dyeRadius, discStep);
+			       linkerDiameter, dyeRadius, discStep,
+			       sourceClearRadius);
 }
 
 Grid3DExt dyeDensityExt(const Eigen::Matrix4Xf &atomsXyzr,
 			const Eigen::Vector3f &sourceXyz,
 			const float linkerLength, const float linkerDiameter,
-			const Eigen::VectorXf &dyeRadii, const float discStep)
+			const Eigen::VectorXf &dyeRadii, const float discStep,
+			const float sourceClearRadius)
 {
-	Grid3DExt grid = minLinkerLength(atomsXyzr, sourceXyz, linkerLength,
-					 linkerDiameter, discStep);
+	// cells farther than the linker length along the path are set to -4
+	// below whatever their path length; the search skips them (exact)
+	Grid3DExt grid = minLinkerLengthExt(atomsXyzr, sourceXyz, linkerLength,
+					 linkerDiameter, discStep,
+					 sourceClearRadius, linkerLength);
 	grid.setAboveThreshold(linkerLength, -4.0f);
 	grid.setAboveThreshold(0.0f, 1.0f);
 	grid.excludeConcentricSpheres(atomsXyzr, dyeRadii, 1.0f);
@@ -485,40 +532,44 @@ Grid3DExt dyeDensityExt(const Eigen::Matrix4Xf &atomsXyzr,
 Grid3D dyeDensity(const Eigen::Matrix4Xf &atomsXyzr,
 		  const Eigen::Vector3f &sourceXyz, const float linkerLength,
 		  const float linkerDiameter, const float dyeRadius,
-		  const float discStep)
+		  const float discStep,
+		  const float sourceClearRadius)
 {
 	Eigen::VectorXf dyeRadii(1);
 	dyeRadii << dyeRadius;
 	return dyeDensityExt(atomsXyzr, sourceXyz, linkerLength, linkerDiameter,
-			     dyeRadii, discStep);
+			     dyeRadii, discStep, sourceClearRadius);
 }
 
 Grid3D dyeDensity_arr(const Eigen::Matrix4Xf &atomsXyzr,
 		      const Eigen::Vector3f &sourceXyz,
 		      const float linkerLength, const float linkerDiameter,
-		      const float dyeRadius, const float discStep)
+		      const float dyeRadius, const float discStep,
+		  const float sourceClearRadius)
 {
 	return dyeDensity(atomsXyzr, sourceXyz, linkerLength, linkerDiameter,
-			 dyeRadius, discStep);
+			 dyeRadius, discStep, sourceClearRadius);
 }
 
 Grid3D dyeDensity(const Eigen::Matrix4Xf &atomsXyzr,
 		  const Eigen::Vector3f &sourceXyz, const float linkerLength,
 		  const float linkerDiameter, const Eigen::Vector3f &dyeRadii,
-		  const float discStep)
+		  const float discStep,
+		  const float sourceClearRadius)
 {
 	return dyeDensityExt(atomsXyzr, sourceXyz, linkerLength, linkerDiameter,
-			     Eigen::VectorXf(dyeRadii), discStep);
+			     Eigen::VectorXf(dyeRadii), discStep, sourceClearRadius);
 }
 
 Grid3D dyeDensity_arr(const Eigen::Matrix4Xf &atomsXyzr,
 		      const Eigen::Vector3f &sourceXyz,
 		      const float linkerLength, const float linkerDiameter,
 		      const Eigen::Vector3f &dyeRadii,
-		      const float discStep)
+		      const float discStep,
+		  const float sourceClearRadius)
 {
 	return dyeDensity(atomsXyzr, sourceXyz, linkerLength, linkerDiameter,
-			 dyeRadii, discStep);
+			 dyeRadii, discStep, sourceClearRadius);
 }
 
 Grid3D addWeights(const Grid3D &grid, const Matrix5Xf &xyzRQ)

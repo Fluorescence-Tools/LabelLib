@@ -162,18 +162,24 @@ public:
 /// @param linkerDiameter Linker diameter used for steric exclusion.
 /// @param dyeRadius Probe radius used to define effective obstacle size.
 /// @param discStep Isotropic grid spacing in x, y, and z.
+/// @param sourceClearRadius Cells within this distance of the source are
+/// free for the linker even when atoms occupy them (0: off). Olga frees
+/// round(linkerDiameter / 2 / discStep) + 1 cells around the attachment atom,
+/// so that the linker can leave a buried anchor.
 /// @return Grid3D with shortest path lengths for accessible cells.
 Grid3D minLinkerLength(const Eigen::Matrix4Xf &atomsXyzr,
 		       const Eigen::Vector3f &sourceXyz,
 		       const float linkerLength, const float linkerDiameter,
-		       const float dyeRadius, const float discStep);
+		       const float dyeRadius, const float discStep,
+		  const float sourceClearRadius = 0.0f);
 
 /// @brief Array-oriented alias of minLinkerLength.
 Grid3D minLinkerLength_arr(const Eigen::Matrix4Xf &atomsXyzr,
 			   const Eigen::Vector3f &sourceXyz,
 			   const float linkerLength,
 			   const float linkerDiameter,
-			   const float dyeRadius, const float discStep);
+			   const float dyeRadius, const float discStep,
+		  const float sourceClearRadius = 0.0f);
 
 /// @brief Compute accessible-volume density for a spherical probe model.
 ///
@@ -186,17 +192,23 @@ Grid3D minLinkerLength_arr(const Eigen::Matrix4Xf &atomsXyzr,
 /// @param linkerDiameter Linker diameter used for steric exclusion.
 /// @param dyeRadius Spherical probe radius.
 /// @param discStep Isotropic grid spacing in x, y, and z.
+/// @param sourceClearRadius Cells within this distance of the source are
+/// free for the linker even when atoms occupy them (0: off). Olga frees
+/// round(linkerDiameter / 2 / discStep) + 1 cells around the attachment atom,
+/// so that the linker can leave a buried anchor.
 /// @return Grid3D containing accessible-volume density values.
 Grid3D dyeDensity(const Eigen::Matrix4Xf &atomsXyzr,
 		  const Eigen::Vector3f &sourceXyz, const float linkerLength,
 		  const float linkerDiameter, const float dyeRadius,
-		  const float discStep);
+		  const float discStep,
+		  const float sourceClearRadius = 0.0f);
 
 /// @brief Array-oriented alias of spherical dyeDensity.
 Grid3D dyeDensity_arr(const Eigen::Matrix4Xf &atomsXyzr,
 		      const Eigen::Vector3f &sourceXyz,
 		      const float linkerLength, const float linkerDiameter,
-		      const float dyeRadius, const float discStep);
+		      const float dyeRadius, const float discStep,
+		  const float sourceClearRadius = 0.0f);
 
 /// @brief Compute accessible-volume density for a quasi-ellipsoidal probe.
 ///
@@ -208,18 +220,24 @@ Grid3D dyeDensity_arr(const Eigen::Matrix4Xf &atomsXyzr,
 /// @param linkerDiameter Linker diameter used for steric exclusion.
 /// @param dyeRadii Probe radii along principal axes.
 /// @param discStep Isotropic grid spacing in x, y, and z.
+/// @param sourceClearRadius Cells within this distance of the source are
+/// free for the linker even when atoms occupy them (0: off). Olga frees
+/// round(linkerDiameter / 2 / discStep) + 1 cells around the attachment atom,
+/// so that the linker can leave a buried anchor.
 /// @return Grid3D containing accessible-volume density values.
 Grid3D dyeDensity(const Eigen::Matrix4Xf &atomsXyzr,
 		  const Eigen::Vector3f &sourceXyz, const float linkerLength,
 		  const float linkerDiameter, const Eigen::Vector3f &dyeRadii,
-		  const float discStep);
+		  const float discStep,
+		  const float sourceClearRadius = 0.0f);
 
 /// @brief Array-oriented alias of quasi-ellipsoidal dyeDensity.
 Grid3D dyeDensity_arr(const Eigen::Matrix4Xf &atomsXyzr,
 		      const Eigen::Vector3f &sourceXyz,
 		      const float linkerLength, const float linkerDiameter,
 		      const Eigen::Vector3f &dyeRadii,
-		      const float discStep);
+		      const float discStep,
+		  const float sourceClearRadius = 0.0f);
 
 /// @brief Adds extra weights to the cells close to the specified points
 /// @param grid (In) Original grid object

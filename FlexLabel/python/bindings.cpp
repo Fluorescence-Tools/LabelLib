@@ -117,50 +117,55 @@ py::array_t<float> asArray1f(const std::vector<float> &values)
 Grid3D dyeDensityAV1(const Eigen::Matrix4Xf &atomsXyzr,
 		     const Eigen::Vector3f &sourceXyz, const float linkerLength,
 		     const float linkerDiameter, const float dyeRadius,
-		     const float discStep)
+		     const float discStep,
+		     const float sourceClearRadius)
 {
 	return dyeDensity(atomsXyzr, sourceXyz, linkerLength, linkerDiameter,
-			  dyeRadius, discStep);
+			  dyeRadius, discStep, sourceClearRadius);
 }
 
 Grid3D dyeDensityAV3(const Eigen::Matrix4Xf &atomsXyzr,
 		     const Eigen::Vector3f &sourceXyz, const float linkerLength,
 		     const float linkerDiameter,
-		     const Eigen::Vector3f &dyeRadii, const float discStep)
+		     const Eigen::Vector3f &dyeRadii, const float discStep,
+		     const float sourceClearRadius)
 {
 	return dyeDensity(atomsXyzr, sourceXyz, linkerLength, linkerDiameter,
-		  dyeRadii, discStep);
+		  dyeRadii, discStep, sourceClearRadius);
 }
 
 Grid3D minLinkerLengthArr(const py::array_t<float, py::array::c_style | py::array::forcecast> &atomsXyzr,
                           const py::array_t<float, py::array::c_style | py::array::forcecast> &sourceXyz,
                           const float linkerLength, const float linkerDiameter,
-                          const float dyeRadius, const float discStep)
+                          const float dyeRadius, const float discStep,
+		     const float sourceClearRadius)
 {
     return minLinkerLength_arr(asMatrix4Xf(atomsXyzr, "atomsXyzr"),
                                asVector3f(sourceXyz, "sourceXyz"), linkerLength,
-                               linkerDiameter, dyeRadius, discStep);
+                               linkerDiameter, dyeRadius, discStep, sourceClearRadius);
 }
 
 Grid3D dyeDensityAV1Arr(const py::array_t<float, py::array::c_style | py::array::forcecast> &atomsXyzr,
                         const py::array_t<float, py::array::c_style | py::array::forcecast> &sourceXyz,
                         const float linkerLength, const float linkerDiameter,
-                        const float dyeRadius, const float discStep)
+                        const float dyeRadius, const float discStep,
+		     const float sourceClearRadius)
 {
     return dyeDensity_arr(asMatrix4Xf(atomsXyzr, "atomsXyzr"),
                           asVector3f(sourceXyz, "sourceXyz"), linkerLength,
-                          linkerDiameter, dyeRadius, discStep);
+                          linkerDiameter, dyeRadius, discStep, sourceClearRadius);
 }
 
 Grid3D dyeDensityAV3Arr(const py::array_t<float, py::array::c_style | py::array::forcecast> &atomsXyzr,
                         const py::array_t<float, py::array::c_style | py::array::forcecast> &sourceXyz,
                         const float linkerLength, const float linkerDiameter,
                         const py::array_t<float, py::array::c_style | py::array::forcecast> &dyeRadii,
-                        const float discStep)
+                        const float discStep,
+		     const float sourceClearRadius)
 {
     return dyeDensity_arr(asMatrix4Xf(atomsXyzr, "atomsXyzr"),
                           asVector3f(sourceXyz, "sourceXyz"), linkerLength,
-                          linkerDiameter, asVector3f(dyeRadii, "dyeRadii"), discStep);
+                          linkerDiameter, asVector3f(dyeRadii, "dyeRadii"), discStep, sourceClearRadius);
 }
 
 Grid3D addWeightsArr(const Grid3D &grid,
@@ -176,17 +181,20 @@ PYBIND11_MODULE(LabelLib, m)
 	      "Compute shortest linker-path lengths on a 3D grid with steric obstacles.",
 	      py::arg("atomsXyzr"), py::arg("sourceXyz"),
 	      py::arg("linkerLength"), py::arg("linkerDiameter"),
-	      py::arg("dyeRadius"), py::arg("discStep"));
+	      py::arg("dyeRadius"), py::arg("discStep"),
+	      py::arg("sourceClearRadius") = 0.0f);
 	m.def("dyeDensityAV1", &dyeDensityAV1,
 	      "Compute accessible-volume density for a spherical probe.",
 	      py::arg("atomsXyzr"), py::arg("sourceXyz"),
 	      py::arg("linkerLength"), py::arg("linkerDiameter"),
-	      py::arg("dyeRadius"), py::arg("discStep"));
+	      py::arg("dyeRadius"), py::arg("discStep"),
+	      py::arg("sourceClearRadius") = 0.0f);
 	m.def("dyeDensityAV3", &dyeDensityAV3,
 	      "Compute accessible-volume density for a quasi-ellipsoidal probe.",
 	      py::arg("atomsXyzr"), py::arg("sourceXyz"),
 	      py::arg("linkerLength"), py::arg("linkerDiameter"),
-	      py::arg("dyeRadii"), py::arg("discStep"));
+	      py::arg("dyeRadii"), py::arg("discStep"),
+	      py::arg("sourceClearRadius") = 0.0f);
 	m.def("addWeights", &addWeights,
 	      "Add local density weights to a Grid3D.", py::arg("grid"),
 	      py::arg("xyzRQ"));
@@ -203,17 +211,20 @@ PYBIND11_MODULE(LabelLib, m)
 	      "Array API: accepts atomsXyzr shape (4, N) or (N, 4).",
 	      py::arg("atomsXyzr"), py::arg("sourceXyz"),
 	      py::arg("linkerLength"), py::arg("linkerDiameter"),
-	      py::arg("dyeRadius"), py::arg("discStep"));
+	      py::arg("dyeRadius"), py::arg("discStep"),
+	      py::arg("sourceClearRadius") = 0.0f);
 	m.def("dyeDensityAV1_arr", &dyeDensityAV1Arr,
 	      "Array API: accepts atomsXyzr shape (4, N) or (N, 4).",
 	      py::arg("atomsXyzr"), py::arg("sourceXyz"),
 	      py::arg("linkerLength"), py::arg("linkerDiameter"),
-	      py::arg("dyeRadius"), py::arg("discStep"));
+	      py::arg("dyeRadius"), py::arg("discStep"),
+	      py::arg("sourceClearRadius") = 0.0f);
 	m.def("dyeDensityAV3_arr", &dyeDensityAV3Arr,
 	      "Array API: accepts atomsXyzr shape (4, N) or (N, 4) and dyeRadii shape (3,).",
 	      py::arg("atomsXyzr"), py::arg("sourceXyz"),
 	      py::arg("linkerLength"), py::arg("linkerDiameter"),
-	      py::arg("dyeRadii"), py::arg("discStep"));
+	      py::arg("dyeRadii"), py::arg("discStep"),
+	      py::arg("sourceClearRadius") = 0.0f);
 	m.def("addWeights_arr", &addWeightsArr,
 	      "Array API: accepts xyzRQ shape (5, N) or (N, 5).",
 	      py::arg("grid"), py::arg("xyzRQ"));
